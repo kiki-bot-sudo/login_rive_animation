@@ -1,7 +1,29 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+/// Convierte cualquier error en un mensaje claro para el usuario, sin
+/// detalles técnicos (excepciones, trazas, etc.).
+String friendlyError(Object error) {
+  if (error is ApiException) {
+    return switch (error.statusCode) {
+      401 => 'Tu sesión expiró. Inicia sesión de nuevo.',
+      403 => 'No tienes permiso para hacer esto.',
+      404 => 'Ya no existe. Desliza hacia abajo para actualizar.',
+      409 || 400 => error.message,
+      _ => 'El servidor tuvo un problema. Inténtalo de nuevo.',
+    };
+  }
+  if (error is TimeoutException) {
+    return 'El servidor tardó demasiado en responder. Inténtalo de nuevo.';
+  }
+  if (error is http.ClientException) {
+    return 'No se pudo conectar con el servidor. Revisa tu conexión.';
+  }
+  return 'Ocurrió un error. Inténtalo de nuevo.';
+}
 
 /// Error devuelto por el backend socialnetwork, con el mensaje que envía
 /// `GlobalExceptionHandler` en el campo "message".
@@ -127,8 +149,11 @@ class ApiClient {
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
-  Future<dynamic> _send(Future<http.Response> request) async {
-    final response = await request.timeout(_timeout);
+  Future<dynamic> _send(
+    Future<http.Response> request, {
+    Duration timeout = _timeout,
+  }) async {
+    final response = await request.timeout(timeout);
     final body = response.bodyBytes.isEmpty
         ? null
         : jsonDecode(utf8.decode(response.bodyBytes));
@@ -196,20 +221,35 @@ class ApiClient {
     return data.map((c) => c.toString()).toList();
   }
 
-  Future<Photo> createPhoto({
+  /// Publica una foto subiendo el archivo de imagen (JPG, PNG, WEBP o GIF,
+  /// máximo 10 MB). El backend la guarda y la sirve en /uploads/….
+  Future<Photo> uploadPhoto({
+    required Uint8List bytes,
+    required String filename,
     required String title,
-    required String imageUrl,
     required String category,
     String? description,
   }) async {
-    final data = await _post('/api/photographs', {
-      'title': title,
-      'imageUrl': imageUrl,
-      'category': category,
-      if (description != null && description.isNotEmpty) 'description': description,
-    });
+    final request = http.MultipartRequest('POST', _uri('/api/photographs/upload'))
+      ..headers.addAll({if (_token != null) 'Authorization': 'Bearer $_token'})
+      ..fields['title'] = title
+      ..fields['category'] = category
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    if (description != null && description.isNotEmpty) {
+      request.fields['description'] = description;
+    }
+
+    final data = await _send(
+      request.send().then(http.Response.fromStream),
+      // Subir una foto puede tardar más que una petición normal.
+      timeout: const Duration(seconds: 90),
+    );
     return Photo.fromJson(data as Map<String, dynamic>);
   }
+
+  /// Las imágenes subidas se guardan como rutas del servidor (/uploads/…);
+  /// aquí se convierten en direcciones completas. Las URLs externas no cambian.
+  String resolveImageUrl(String url) => url.startsWith('/') ? '$baseUrl$url' : url;
 
   // ---------------------------------------------------------------- Likes
 

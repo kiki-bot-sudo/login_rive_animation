@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../services/api_client.dart';
 import 'login_screen.dart';
@@ -40,7 +42,10 @@ class _FeedScreenState extends State<FeedScreen> {
 
   Future<void> _reload() async {
     final next = _api.getPhotos();
-    setState(() => _photos = next);
+    // Con llaves: setState no puede recibir una función que devuelva un Future.
+    setState(() {
+      _photos = next;
+    });
     await next.catchError((_) => <Photo>[]);
   }
 
@@ -64,7 +69,7 @@ class _FeedScreenState extends State<FeedScreen> {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$error')),
+      SnackBar(content: Text(friendlyError(error))),
     );
   }
 
@@ -138,9 +143,7 @@ class _FeedScreenState extends State<FeedScreen> {
               WidgetsBinding.instance.addPostFrameCallback((_) => _handleError(error));
             }
             return _ErrorView(
-              message: error is TimeoutException
-                  ? 'El servidor tardó demasiado en responder.'
-                  : 'No se pudieron cargar las fotos.\n$error',
+              message: 'No se pudieron cargar las fotos.\n${friendlyError(error!)}',
               onRetry: _reload,
             );
           }
@@ -305,7 +308,7 @@ class _PhotoCardState extends State<_PhotoCard> {
           ListTile(
             leading: CircleAvatar(
               backgroundImage: author?.profilePicture != null
-                  ? NetworkImage(author!.profilePicture!)
+                  ? NetworkImage(_api.resolveImageUrl(author!.profilePicture!))
                   : null,
               child: author?.profilePicture == null ? const Icon(Icons.person) : null,
             ),
@@ -315,7 +318,7 @@ class _PhotoCardState extends State<_PhotoCard> {
           AspectRatio(
             aspectRatio: 4 / 3,
             child: Image.network(
-              photo.imageUrl,
+              _api.resolveImageUrl(photo.imageUrl),
               fit: BoxFit.cover,
               loadingBuilder: (context, child, progress) => progress == null
                   ? child
@@ -413,7 +416,9 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     try {
       await _api.addComment(widget.photo.id, text);
       _controller.clear();
-      setState(() => _comments = _api.getComments(widget.photo.id));
+      setState(() {
+        _comments = _api.getComments(widget.photo.id);
+      });
     } catch (error) {
       if (mounted) widget.onError(error);
     } finally {
@@ -444,7 +449,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return Center(child: Text('${snapshot.error}'));
+                    return Center(child: Text(friendlyError(snapshot.error!)));
                   }
                   final comments = snapshot.data ?? const <PhotoComment>[];
                   if (comments.isEmpty) {
@@ -515,29 +520,59 @@ class _NewPhotoSheet extends StatefulWidget {
 }
 
 class _NewPhotoSheetState extends State<_NewPhotoSheet> {
+  static const _maxBytes = 10 * 1024 * 1024; // mismo límite que el backend
+
+  final _picker = ImagePicker();
   final _title = TextEditingController();
-  final _url = TextEditingController();
   final _description = TextEditingController();
   late String? _category = widget.initialCategory;
+
+  Uint8List? _imageBytes;
+  String _imageName = 'foto.jpg';
   bool _saving = false;
   String? _error;
 
   @override
   void dispose() {
     _title.dispose();
-    _url.dispose();
     _description.dispose();
     super.dispose();
   }
 
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      // Se reduce la foto para que suba rápido y pese menos en el servidor.
+      final file = await _picker.pickImage(
+        source: source,
+        maxWidth: 1920,
+        maxHeight: 1920,
+        imageQuality: 85,
+      );
+      if (file == null) return; // el usuario canceló
+      final bytes = await file.readAsBytes();
+      if (bytes.length > _maxBytes) {
+        setState(() => _error = 'La imagen pesa más de 10 MB. Elige otra.');
+        return;
+      }
+      setState(() {
+        _imageBytes = bytes;
+        _imageName = file.name.isEmpty ? 'foto.jpg' : file.name;
+        _error = null;
+      });
+    } catch (error) {
+      debugPrint('No se pudo abrir la imagen: $error');
+      setState(() => _error = source == ImageSource.camera
+          ? 'No se pudo abrir la cámara. Revisa los permisos de la app.'
+          : 'No se pudo abrir la galería. Revisa los permisos de la app.');
+    }
+  }
+
   Future<void> _save() async {
     final title = _title.text.trim();
-    final url = _url.text.trim();
     final category = _category;
-    if (title.isEmpty || url.isEmpty || category == null) {
-      setState(
-        () => _error = 'El título, la URL de la imagen y la categoría son obligatorios',
-      );
+    final bytes = _imageBytes;
+    if (bytes == null || title.isEmpty || category == null) {
+      setState(() => _error = 'Elige una imagen y escribe el título y la categoría');
       return;
     }
     setState(() {
@@ -545,9 +580,10 @@ class _NewPhotoSheetState extends State<_NewPhotoSheet> {
       _error = null;
     });
     try {
-      await ApiClient.instance.createPhoto(
+      await ApiClient.instance.uploadPhoto(
+        bytes: bytes,
+        filename: _imageName,
         title: title,
-        imageUrl: url,
         category: category,
         description: _description.text.trim(),
       );
@@ -555,86 +591,121 @@ class _NewPhotoSheetState extends State<_NewPhotoSheet> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      if (error is ApiException && error.statusCode == 400) {
-        setState(() => _error = error.message);
-      } else {
+      if (error is ApiException && error.statusCode == 401) {
         widget.onError(error);
+      } else {
+        setState(() => _error = friendlyError(error));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bytes = _imageBytes;
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        16 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Publicar foto', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _title,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Título',
-              border: OutlineInputBorder(),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Publicar foto', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 12),
+
+            // Vista previa o espacio para elegir la imagen
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: AspectRatio(
+                aspectRatio: 4 / 3,
+                child: bytes != null
+                    ? Image.memory(bytes, fit: BoxFit.cover)
+                    : InkWell(
+                        onTap: _saving ? null : () => _pickImage(ImageSource.gallery),
+                        child: Container(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          alignment: Alignment.center,
+                          child: const Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.add_photo_alternate_outlined, size: 48),
+                              SizedBox(height: 8),
+                              Text('Toca para elegir una imagen'),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _url,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'URL de la imagen',
-              hintText: 'https://…',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: _category,
-            decoration: const InputDecoration(
-              labelText: 'Categoría',
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              for (final c in widget.categories)
-                DropdownMenuItem(value: c, child: Text(c)),
-            ],
-            onChanged: (value) => setState(() => _category = value),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _description,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'Descripción (opcional)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          if (_error != null) ...[
             const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _saving ? null : () => _pickImage(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(bytes == null ? 'Galería' : 'Cambiar'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _saving ? null : () => _pickImage(ImageSource.camera),
+                    icon: const Icon(Icons.photo_camera_outlined),
+                    label: const Text('Cámara'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _title,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Título',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Categoría',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final c in widget.categories)
+                  DropdownMenuItem(value: c, child: Text(c)),
+              ],
+              onChanged: (value) => setState(() => _category = value),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _description,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Descripción (opcional)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Publicar'),
+            ),
           ],
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            child: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Publicar'),
-          ),
-        ],
+        ),
       ),
     );
   }

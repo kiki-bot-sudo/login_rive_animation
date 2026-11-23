@@ -21,8 +21,10 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Flutter Demo',
+      title: 'Social Network',
       theme: ThemeData(colorScheme: .fromSeed(seedColor: Colors.deepPurple)),
+      // El login obtiene el token de Firebase y el JWT del backend socialnetwork.
+      // El JWT vive en memoria, así que al abrir la app se inicia sesión de nuevo.
       home: const LoginScreen(),
     );
   }

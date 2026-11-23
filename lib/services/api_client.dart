@@ -1,0 +1,249 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+/// Error devuelto por el backend socialnetwork, con el mensaje que envía
+/// `GlobalExceptionHandler` en el campo "message".
+class ApiException implements Exception {
+  ApiException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class Author {
+  Author({required this.id, required this.username, this.name, this.profilePicture});
+
+  factory Author.fromJson(Map<String, dynamic> json) => Author(
+        id: (json['id'] as num).toInt(),
+        username: json['username']?.toString() ?? '',
+        name: json['name']?.toString(),
+        profilePicture: json['profilePicture']?.toString(),
+      );
+
+  final int id;
+  final String username;
+  final String? name;
+  final String? profilePicture;
+
+  String get displayName => (name == null || name!.isEmpty) ? username : name!;
+}
+
+class Photo {
+  Photo({
+    required this.id,
+    required this.title,
+    required this.imageUrl,
+    this.description,
+    this.category,
+    this.author,
+  });
+
+  factory Photo.fromJson(Map<String, dynamic> json) => Photo(
+        id: (json['id'] as num).toInt(),
+        title: json['title']?.toString() ?? '',
+        description: json['description']?.toString(),
+        imageUrl: json['imageUrl']?.toString() ?? '',
+        category: json['category']?.toString(),
+        author: json['user'] is Map<String, dynamic>
+            ? Author.fromJson(json['user'] as Map<String, dynamic>)
+            : null,
+      );
+
+  final int id;
+  final String title;
+  final String? description;
+  final String imageUrl;
+  final String? category;
+  final Author? author;
+}
+
+class PhotoComment {
+  PhotoComment({required this.id, required this.content, this.author});
+
+  factory PhotoComment.fromJson(Map<String, dynamic> json) => PhotoComment(
+        id: (json['id'] as num).toInt(),
+        content: json['content']?.toString() ?? '',
+        author: json['user'] is Map<String, dynamic>
+            ? Author.fromJson(json['user'] as Map<String, dynamic>)
+            : null,
+      );
+
+  final int id;
+  final String content;
+  final Author? author;
+}
+
+/// Likes de una foto: cuántos tiene y, si el usuario actual ya dio like,
+/// el ID de ese like (necesario para quitarlo).
+class LikeInfo {
+  LikeInfo({required this.count, this.myLikeId});
+
+  final int count;
+  final int? myLikeId;
+
+  bool get likedByMe => myLikeId != null;
+}
+
+/// Cliente del backend socialnetwork (Spring Boot + JWT).
+///
+/// El token se guarda en memoria mientras la app está abierta; al cerrarla
+/// hay que volver a iniciar sesión (el JWT del backend dura 1 hora).
+class ApiClient {
+  ApiClient._();
+
+  static final ApiClient instance = ApiClient._();
+
+  static const Duration _timeout = Duration(seconds: 15);
+
+  String? _token;
+  String? _email;
+
+  bool get isLoggedIn => _token != null;
+  String? get email => _email;
+
+  /// URL del backend. Se puede cambiar con
+  /// `flutter run --dart-define=API_BASE_URL=http://mi-servidor:8090`.
+  /// En el emulador de Android, 10.0.2.2 es la computadora donde corre Spring Boot.
+  String get baseUrl {
+    const configured = String.fromEnvironment('API_BASE_URL');
+    if (configured.isNotEmpty) return configured;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8090';
+    }
+    // 127.0.0.1 en vez de localhost: en Windows, localhost puede resolverse
+    // primero a IPv6 y la conexión se queda colgada.
+    return 'http://127.0.0.1:8090';
+  }
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json; charset=utf-8',
+        if (_token != null) 'Authorization': 'Bearer $_token',
+      };
+
+  Uri _uri(String path) => Uri.parse('$baseUrl$path');
+
+  Future<dynamic> _send(Future<http.Response> request) async {
+    final response = await request.timeout(_timeout);
+    final body = response.bodyBytes.isEmpty
+        ? null
+        : jsonDecode(utf8.decode(response.bodyBytes));
+
+    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+
+    if (response.statusCode == 401) logout();
+    final message = body is Map && body['message'] != null
+        ? body['message'].toString()
+        : 'El servidor respondió con HTTP ${response.statusCode}';
+    throw ApiException(response.statusCode, message);
+  }
+
+  Future<dynamic> _get(String path) => _send(http.get(_uri(path), headers: _headers));
+
+  Future<dynamic> _post(String path, Object body) =>
+      _send(http.post(_uri(path), headers: _headers, body: jsonEncode(body)));
+
+  Future<dynamic> _delete(String path) =>
+      _send(http.delete(_uri(path), headers: _headers));
+
+  // ---------------------------------------------------------------- Sesión
+
+  /// Cambia el ID token de Firebase por un JWT del backend.
+  ///
+  /// El backend verifica la firma de Google, así que la contraseña nunca se
+  /// envía al backend: Firebase es quien la valida (y la recupera). Si el correo
+  /// aún no tiene cuenta en el backend, se crea con [username] y [name]; si no
+  /// se indica username, el backend lo deriva del correo.
+  ///
+  /// Lanza [ApiException] 401 si el token no es válido y 409 si el username
+  /// pedido ya está ocupado.
+  Future<void> loginWithFirebase(
+    String idToken, {
+    required String email,
+    String? username,
+    String? name,
+  }) async {
+    final data = await _post('/auth/firebase', {
+      'idToken': idToken,
+      if (username != null && username.isNotEmpty) 'username': username,
+      if (name != null && name.isNotEmpty) 'name': name,
+    });
+    _token = (data as Map<String, dynamic>)['token'] as String;
+    _email = email.trim().toLowerCase();
+  }
+
+  void logout() {
+    _token = null;
+    _email = null;
+  }
+  // ---------------------------------------------------------------- Fotos
+
+  Future<List<Photo>> getPhotos() async {
+    final data = await _get('/api/photographs') as List<dynamic>;
+    final photos = data.whereType<Map<String, dynamic>>().map(Photo.fromJson).toList();
+    // Las más recientes primero.
+    photos.sort((a, b) => b.id.compareTo(a.id));
+    return photos;
+  }
+
+  /// Categorías válidas, definidas por el backend.
+  Future<List<String>> getCategories() async {
+    final data = await _get('/api/photographs/categories') as List<dynamic>;
+    return data.map((c) => c.toString()).toList();
+  }
+
+  Future<Photo> createPhoto({
+    required String title,
+    required String imageUrl,
+    required String category,
+    String? description,
+  }) async {
+    final data = await _post('/api/photographs', {
+      'title': title,
+      'imageUrl': imageUrl,
+      'category': category,
+      if (description != null && description.isNotEmpty) 'description': description,
+    });
+    return Photo.fromJson(data as Map<String, dynamic>);
+  }
+
+  // ---------------------------------------------------------------- Likes
+
+  Future<LikeInfo> getLikes(int photoId) async {
+    final data = await _get('/api/likes/photograph/$photoId') as List<dynamic>;
+    int? mine;
+    for (final like in data.whereType<Map<String, dynamic>>()) {
+      final user = like['user'];
+      if (user is Map && user['email'] == _email) {
+        mine = (like['id'] as num).toInt();
+        break;
+      }
+    }
+    return LikeInfo(count: data.length, myLikeId: mine);
+  }
+
+  Future<void> like(int photoId) => _post('/api/likes', {
+        'photograph': {'id': photoId},
+      });
+
+  Future<void> unlike(int likeId) => _delete('/api/likes/$likeId');
+
+  // ---------------------------------------------------------------- Comentarios
+
+  Future<List<PhotoComment>> getComments(int photoId) async {
+    final data = await _get('/api/comments/photograph/$photoId') as List<dynamic>;
+    return data.whereType<Map<String, dynamic>>().map(PhotoComment.fromJson).toList();
+  }
+
+  Future<PhotoComment> addComment(int photoId, String content) async {
+    final data = await _post('/api/comments', {
+      'content': content,
+      'photograph': {'id': photoId},
+    });
+    return PhotoComment.fromJson(data as Map<String, dynamic>);
+  }
+}

@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:rive/rive.dart';
 
-import 'products_screen.dart';
+import '../services/api_client.dart';
+import 'feed_screen.dart';
+import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -43,22 +46,19 @@ class _LoginScreenState extends State<LoginScreen> {
   String? emailError;
   String? passError;
 
+  // Mensaje global de error del login (credenciales, red, servidor).
+  String? _globalError;
+
   // 4.3 Validar correo electrónico
   bool isValidEmail(String email) {
     final re = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
     return re.hasMatch(email);
   }
 
-  // Validar contraseña
-  bool isValidPassword(String pass) {
-    // Mínimo 8 caracteres:
-    // Una mayúscula, una minúscula,
-    // un número y un símbolo.
-    final re = RegExp(
-      r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$',
-    );
-    return re.hasMatch(pass);
-  }
+  // Validar contraseña al iniciar sesión: solo se exige que no esté vacía.
+  // Las reglas de complejidad corresponden al registro; aplicarlas aquí
+  // bloquearía a usuarios con contraseñas creadas con otras reglas.
+  bool isValidPassword(String pass) => pass.isNotEmpty;
 
   // 4.4 Acción del botón Login
   Future<void> _onLogin() async {
@@ -72,7 +72,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final passwordTypedError = isValidPassword(pass)
         ? null
-        : 'Contraseña no válida';
+        : 'Ingresa tu contraseña';
 
     // 4.5 Actualizar la interfaz
     setState(() {
@@ -94,15 +94,27 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _globalError = null;
+    });
 
     try {
-      // La pausa permite ver el indicador mientras Firebase responde.
-      await Future<void>.delayed(const Duration(seconds: 2));
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
+      final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: pass,
       );
+
+      // Firebase validó la contraseña; el backend recibe solo su ID token
+      // firmado por Google y entrega su propio JWT.
+      try {
+        final idToken = await credential.user!.getIdToken();
+        await ApiClient.instance.loginWithFirebase(idToken!, email: email);
+      } catch (_) {
+        // Sin token del backend no se puede usar la app: deshacer el login de Firebase.
+        await FirebaseAuth.instance.signOut();
+        rethrow;
+      }
 
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -110,31 +122,152 @@ class _LoginScreenState extends State<LoginScreen> {
       await Future<void>.delayed(const Duration(seconds: 2));
 
       if (!mounted) return;
-      await Navigator.pushReplacement(
+      Navigator.pushReplacement(
         context,
-        MaterialPageRoute<void>(builder: (_) => const ProductsScreen()),
+        MaterialPageRoute<void>(builder: (_) => const FeedScreen()),
       );
     } on FirebaseAuthException catch (error) {
-      if (!mounted) return;
-      _trigFail?.fire();
-      setState(() {
-        passError = switch (error.code) {
-          'user-not-found' => 'No existe una cuenta con este correo',
-          'wrong-password' ||
-          'invalid-credential' => 'Correo o contraseña incorrectos',
-          'invalid-email' => 'El correo no es válido',
-          'too-many-requests' => 'Demasiados intentos. Inténtalo más tarde',
-          _ => 'No se pudo iniciar sesión. Inténtalo de nuevo',
-        };
+      _failLogin(switch (error.code) {
+        // OWASP: mismo mensaje genérico para correo inexistente o contraseña
+        // incorrecta, para no revelar qué cuentas existen.
+        'user-not-found' ||
+        'wrong-password' ||
+        'invalid-credential' ||
+        'invalid-email' ||
+        'user-disabled' => _genericLoginError,
+        'too-many-requests' =>
+          'Demasiados intentos. Espera unos minutos e inténtalo de nuevo',
+        'network-request-failed' =>
+          'Sin conexión. Revisa tu internet e inténtalo de nuevo',
+        _ => 'No se pudo iniciar sesión. Inténtalo de nuevo',
       });
-    } catch (_) {
-      if (!mounted) return;
-      _trigFail?.fire();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error de conexión con Firebase')),
+    } on ApiException catch (error) {
+      _failLogin(
+        error.statusCode == 401
+            ? _genericLoginError
+            : 'No se pudo iniciar sesión. Inténtalo de nuevo',
       );
+    } on ClientException {
+      _failLogin(_serverUnavailableError);
+    } on TimeoutException {
+      _failLogin(_serverUnavailableError);
+    } catch (error) {
+      debugPrint('Error inesperado al iniciar sesión: $error');
+      _failLogin('No se pudo iniciar sesión. Inténtalo de nuevo');
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  static const _genericLoginError = 'Correo o contraseña incorrectos';
+  static const _serverUnavailableError =
+      'No se pudo conectar con el servidor. Inténtalo más tarde';
+
+  /// Muestra el mensaje global de error y la animación de fallo del oso.
+  void _failLogin(String message) {
+    if (!mounted) return;
+    _trigFail?.fire();
+    setState(() => _globalError = message);
+  }
+
+  /// Recuperación de contraseña con Firebase.
+  ///
+  /// OWASP: siempre se muestra el mismo mensaje, exista o no la cuenta, para no
+  /// revelar qué correos están registrados.
+  Future<void> _openForgotPassword() async {
+    final controller = TextEditingController(text: emailCtrl.text.trim());
+    String? fieldError;
+    var sending = false;
+
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          Future<void> send() async {
+            final email = controller.text.trim();
+            if (!isValidEmail(email)) {
+              setDialogState(() => fieldError = 'Email no válido');
+              return;
+            }
+            setDialogState(() {
+              fieldError = null;
+              sending = true;
+            });
+            try {
+              await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+            } on FirebaseAuthException catch (error) {
+              if (error.code == 'network-request-failed') {
+                setDialogState(() {
+                  sending = false;
+                  fieldError = 'Sin conexión. Revisa tu internet';
+                });
+                return;
+              }
+              // user-not-found y demás: se responde igual que si existiera.
+              debugPrint('Recuperación de contraseña: ${error.code}');
+            }
+            if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+          }
+
+          return AlertDialog(
+            title: const Text('Recuperar contraseña'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Escribe tu correo y te enviaremos un enlace para crear una '
+                  'contraseña nueva.',
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  onSubmitted: (_) => send(),
+                  decoration: InputDecoration(
+                    labelText: 'Email',
+                    prefixIcon: const Icon(Icons.email),
+                    errorText: fieldError,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: sending ? null : () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: sending ? null : send,
+                child: sending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Enviar enlace'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+
+    if (sent == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          duration: Duration(seconds: 6),
+          content: Text(
+            'Si existe una cuenta con ese correo, te enviamos un enlace para '
+            'restablecer tu contraseña. Revisa también la carpeta de spam.',
+          ),
+        ),
+      );
     }
   }
 
@@ -199,9 +332,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // Animación al escribir Email
   void _onEmailChanged(String value) {
-    if (emailError != null) {
+    if (emailError != null || _globalError != null) {
       setState(() {
         emailError = null;
+        _globalError = null;
       });
     }
 
@@ -224,9 +358,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // Animación al escribir Password
   void _onPasswordChanged(String value) {
-    if (passError != null) {
+    if (passError != null || _globalError != null) {
       setState(() {
         passError = null;
+        _globalError = null;
       });
     }
 
@@ -236,7 +371,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final Size size = MediaQuery.of(context).size;
+    final Size size = MediaQuery.sizeOf(context);
 
     return Scaffold(
       body: SafeArea(
@@ -262,7 +397,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 controller: emailCtrl,
                 focusNode: _emailFocusNode,
                 keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                autofillHints: const [AutofillHints.email],
+                autocorrect: false,
                 onChanged: _onEmailChanged,
+                onSubmitted: (_) => _passwordFocusNode.requestFocus(),
                 decoration: InputDecoration(
                   errorText: emailError,
                   hintText: 'Email',
@@ -280,7 +419,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 controller: passCtrl,
                 focusNode: _passwordFocusNode,
                 obscureText: _isObscure,
+                textInputAction: TextInputAction.done,
+                autofillHints: const [AutofillHints.password],
                 onChanged: _onPasswordChanged,
+                onSubmitted: (_) => _onLogin(),
                 decoration: InputDecoration(
                   errorText: passError,
                   hintText: 'Password',
@@ -304,14 +446,46 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 10),
 
               // Recuperar contraseña
-              SizedBox(
-                width: size.width,
-                child: const Text(
-                  'Forgot Password?',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(decoration: TextDecoration.underline),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _isLoading ? null : _openForgotPassword,
+                  child: const Text(
+                    'Forgot Password?',
+                    style: TextStyle(decoration: TextDecoration.underline),
+                  ),
                 ),
               ),
+
+              // Mensaje global de error (OWASP: genérico, sin revelar la causa)
+              if (_globalError != null) ...[
+                Container(
+                  width: size.width,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _globalError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
 
               const SizedBox(height: 10),
 
@@ -349,9 +523,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     const Text("Don't have an account?"),
                     TextButton(
-                      onPressed: () {
-                        // Navegación pendiente
-                      },
+                      onPressed: _isLoading
+                          ? null
+                          : () => Navigator.push(
+                                context,
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const RegisterScreen(),
+                                ),
+                              ),
                       child: const Text(
                         'register',
                         style: TextStyle(
@@ -374,6 +553,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _typingDebounce?.cancel();
+    _controller?.dispose();
 
     emailCtrl.dispose();
     passCtrl.dispose();

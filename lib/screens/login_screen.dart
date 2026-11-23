@@ -175,88 +175,13 @@ class _LoginScreenState extends State<LoginScreen> {
   /// OWASP: siempre se muestra el mismo mensaje, exista o no la cuenta, para no
   /// revelar qué correos están registrados.
   Future<void> _openForgotPassword() async {
-    final controller = TextEditingController(text: emailCtrl.text.trim());
-    String? fieldError;
-    var sending = false;
-
     final sent = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) {
-          Future<void> send() async {
-            final email = controller.text.trim();
-            if (!isValidEmail(email)) {
-              setDialogState(() => fieldError = 'Email no válido');
-              return;
-            }
-            setDialogState(() {
-              fieldError = null;
-              sending = true;
-            });
-            try {
-              await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-            } on FirebaseAuthException catch (error) {
-              if (error.code == 'network-request-failed') {
-                setDialogState(() {
-                  sending = false;
-                  fieldError = 'Sin conexión. Revisa tu internet';
-                });
-                return;
-              }
-              // user-not-found y demás: se responde igual que si existiera.
-              debugPrint('Recuperación de contraseña: ${error.code}');
-            }
-            if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-          }
-
-          return AlertDialog(
-            title: const Text('Recuperar contraseña'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Escribe tu correo y te enviaremos un enlace para crear una '
-                  'contraseña nueva.',
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [AutofillHints.email],
-                  onSubmitted: (_) => send(),
-                  decoration: InputDecoration(
-                    labelText: 'Email',
-                    prefixIcon: const Icon(Icons.email),
-                    errorText: fieldError,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: sending ? null : () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancelar'),
-              ),
-              FilledButton(
-                onPressed: sending ? null : send,
-                child: sending
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('Enviar enlace'),
-              ),
-            ],
-          );
-        },
+      builder: (_) => _ForgotPasswordDialog(
+        initialEmail: emailCtrl.text.trim(),
+        isValidEmail: isValidEmail,
       ),
     );
-    controller.dispose();
 
     if (sent == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -562,5 +487,122 @@ class _LoginScreenState extends State<LoginScreen> {
     _passwordFocusNode.dispose();
 
     super.dispose();
+  }
+}
+
+/// Diálogo de recuperación de contraseña.
+///
+/// Es un widget con estado propio para que su TextEditingController se libere
+/// en dispose(), cuando el diálogo ya terminó de cerrarse (liberarlo antes, en
+/// plena animación de cierre, provoca un error de Flutter).
+class _ForgotPasswordDialog extends StatefulWidget {
+  const _ForgotPasswordDialog({
+    required this.initialEmail,
+    required this.isValidEmail,
+  });
+
+  final String initialEmail;
+  final bool Function(String email) isValidEmail;
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final _controller = TextEditingController(text: widget.initialEmail);
+  String? _fieldError;
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final email = _controller.text.trim();
+    if (!widget.isValidEmail(email)) {
+      setState(() => _fieldError = 'Email no válido');
+      return;
+    }
+    setState(() {
+      _fieldError = null;
+      _sending = true;
+    });
+
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+    } on FirebaseAuthException catch (error) {
+      if (error.code == 'network-request-failed' || error.code == 'too-many-requests') {
+        if (!mounted) return;
+        setState(() {
+          _sending = false;
+          _fieldError = error.code == 'too-many-requests'
+              ? 'Demasiados intentos. Espera unos minutos'
+              : 'Sin conexión. Revisa tu internet';
+        });
+        return;
+      }
+      // OWASP: user-not-found, invalid-email, etc. se responden igual que si
+      // la cuenta existiera, para no revelar qué correos están registrados.
+      debugPrint('Recuperación de contraseña: ${error.code}');
+    } catch (error) {
+      debugPrint('Error inesperado en recuperación de contraseña: $error');
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _fieldError = 'No se pudo enviar. Inténtalo de nuevo';
+      });
+      return;
+    }
+
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Recuperar contraseña'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Escribe tu correo y te enviaremos un enlace para crear una '
+            'contraseña nueva.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            enabled: !_sending,
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+            onSubmitted: (_) => _send(),
+            decoration: InputDecoration(
+              labelText: 'Email',
+              prefixIcon: const Icon(Icons.email),
+              errorText: _fieldError,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _sending ? null : _send,
+          child: _sending
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Enviar enlace'),
+        ),
+      ],
+    );
   }
 }

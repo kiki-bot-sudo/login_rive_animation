@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:rive/rive.dart';
 
+import '../config.dart';
 import '../services/api_client.dart';
 import 'feed_screen.dart';
 import 'register_screen.dart';
@@ -30,6 +33,29 @@ class _LoginScreenState extends State<LoginScreen> {
   SMITrigger? _trigSuccess;
   SMITrigger? _trigFail;
   SMINumber? _numLook;
+
+  // Momento en que el oso subió o bajó las manos por última vez.
+  DateTime _handsChangedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Sube o baja las manos del oso y recuerda cuándo cambió.
+  void _setHandsUp(bool value) {
+    if (_isHandsUp != null && _isHandsUp!.value != value) {
+      _handsChangedAt = DateTime.now();
+    }
+    _isHandsUp?.change(value);
+  }
+
+  /// Medido en el celular con el archivo .riv: trigSuccess se ignora durante
+  /// ~2 s después de que el oso sube o baja las manos (con 1.5 s no celebra,
+  /// con 2.0 s siempre). Por eso se espera lo que falte para llegar a 2.1 s
+  /// antes de disparar la celebración.
+  Future<void> _celebrate() async {
+    _setHandsUp(false);
+    const settle = Duration(milliseconds: 2100);
+    final remaining = settle - DateTime.now().difference(_handsChangedAt);
+    if (remaining > Duration.zero) await Future<void>.delayed(remaining);
+    if (mounted) _trigSuccess?.fire();
+  }
 
   // 3.2 Timer para detener la mirada
   Timer? _typingDebounce;
@@ -84,7 +110,7 @@ class _LoginScreenState extends State<LoginScreen> {
     FocusScope.of(context).unfocus();
     _typingDebounce?.cancel();
 
-    _isHandsUp?.change(false);
+    _setHandsUp(false);
     _isChecking?.change(false);
     _numLook?.value = 50;
 
@@ -117,8 +143,10 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (!mounted) return;
+      // El indicador de carga sigue visible mientras el oso termina de bajar las manos.
+      await _celebrate();
+      if (!mounted) return;
       setState(() => _isLoading = false);
-      _trigSuccess?.fire();
       await Future<void>.delayed(const Duration(seconds: 2));
 
       if (!mounted) return;
@@ -162,6 +190,101 @@ class _LoginScreenState extends State<LoginScreen> {
   static const _genericLoginError = 'Correo o contraseña incorrectos';
   static const _serverUnavailableError =
       'No se pudo conectar con el servidor. Inténtalo más tarde';
+
+  static bool _googleInitialized = false;
+
+  /// Inicio de sesión con Google, integrado al flujo del osito: mismo indicador
+  /// de carga, el oso celebra al entrar y la app navega al catálogo.
+  ///
+  /// - Web: ventana emergente de Firebase (signInWithPopup).
+  /// - Android/iOS: paquete google_sign_in → idToken de Google → Firebase.
+  /// Después, igual que con correo: el backend recibe el ID token de Firebase.
+  Future<void> _onGoogleLogin() async {
+    if (_isLoading) return;
+    FocusScope.of(context).unfocus();
+    _typingDebounce?.cancel();
+    _isChecking?.change(false);
+    _setHandsUp(false);
+    setState(() {
+      _isLoading = true;
+      _globalError = null;
+      emailError = null;
+      passError = null;
+    });
+
+    try {
+      final UserCredential credential;
+      if (kIsWeb) {
+        credential = await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
+      } else {
+        final google = GoogleSignIn.instance;
+        if (!_googleInitialized) {
+          await google.initialize(
+            serverClientId: googleServerClientId.isEmpty ? null : googleServerClientId,
+          );
+          _googleInitialized = true;
+        }
+        final account = await google.authenticate();
+        final idToken = account.authentication.idToken;
+        if (idToken == null) throw StateError('Google no devolvió un idToken');
+        credential = await FirebaseAuth.instance.signInWithCredential(
+          GoogleAuthProvider.credential(idToken: idToken),
+        );
+      }
+
+      final user = credential.user!;
+      try {
+        final firebaseToken = await user.getIdToken();
+        await ApiClient.instance.loginWithFirebase(
+          firebaseToken!,
+          email: user.email ?? '',
+          name: user.displayName,
+        );
+      } catch (_) {
+        await FirebaseAuth.instance.signOut();
+        rethrow;
+      }
+
+      if (!mounted) return;
+      await _celebrate();
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute<void>(builder: (_) => const FeedScreen()),
+      );
+    } on GoogleSignInException catch (error) {
+      if (error.code == GoogleSignInExceptionCode.canceled) {
+        // El usuario cerró la ventana de Google: no es un error.
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+      debugPrint('Google Sign-In: ${error.code} ${error.description}');
+      _failLogin('No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+    } on FirebaseAuthException catch (error) {
+      if (error.code == 'popup-closed-by-user' || error.code == 'cancelled-popup-request') {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+      debugPrint('Firebase (Google): ${error.code}');
+      _failLogin(error.code == 'network-request-failed'
+          ? 'Sin conexión. Revisa tu internet e inténtalo de nuevo'
+          : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+    } on ApiException catch (_) {
+      _failLogin('No se pudo iniciar sesión. Inténtalo de nuevo');
+    } on ClientException {
+      _failLogin(_serverUnavailableError);
+    } on TimeoutException {
+      _failLogin(_serverUnavailableError);
+    } catch (error) {
+      debugPrint('Error inesperado con Google: $error');
+      _failLogin('No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+    } finally {
+      if (mounted && _isLoading) setState(() => _isLoading = false);
+    }
+  }
 
   /// Muestra el mensaje global de error y la animación de fallo del oso.
   void _failLogin(String message) {
@@ -222,7 +345,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     // Estado inicial
     _isChecking?.change(false);
-    _isHandsUp?.change(false);
+    _setHandsUp(false);
     _numLook?.value = 50;
   }
 
@@ -234,7 +357,7 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailFocusNode.addListener(() {
       if (_emailFocusNode.hasFocus) {
         // El personaje mira el correo
-        _isHandsUp?.change(false);
+        _setHandsUp(false);
         _numLook?.value = 50;
       } else {
         _typingDebounce?.cancel();
@@ -246,7 +369,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final hasFocus = _passwordFocusNode.hasFocus;
 
       // Levantar manos al escribir contraseña
-      _isHandsUp?.change(hasFocus);
+      _setHandsUp(hasFocus);
 
       if (hasFocus) {
         _typingDebounce?.cancel();
@@ -264,7 +387,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     }
 
-    _isHandsUp?.change(false);
+    _setHandsUp(false);
     _isChecking?.change(true);
 
     // 3.4 Movimiento de los ojos
@@ -291,7 +414,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     _isChecking?.change(false);
-    _isHandsUp?.change(true);
+    _setHandsUp(true);
   }
 
   @override
@@ -436,6 +559,50 @@ class _LoginScreenState extends State<LoginScreen> {
                         'Login',
                         style: TextStyle(color: Colors.white),
                       ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Separador "o"
+              const Row(
+                children: [
+                  Expanded(child: Divider()),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Text('o'),
+                  ),
+                  Expanded(child: Divider()),
+                ],
+              ),
+
+              const SizedBox(height: 12),
+
+              // Botón Continuar con Google
+              SizedBox(
+                width: size.width,
+                height: 50,
+                child: OutlinedButton(
+                  onPressed: _isLoading ? null : _onGoogleLogin,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black87,
+                    side: const BorderSide(color: Colors.black26),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _GoogleLogo(),
+                      SizedBox(width: 12),
+                      Text(
+                        'Continuar con Google',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
               ),
 
               const SizedBox(height: 20),
@@ -603,6 +770,30 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
               : const Text('Enviar enlace'),
         ),
       ],
+    );
+  }
+}
+
+/// Logo "G" de Google dibujado con texto (sin imágenes externas).
+class _GoogleLogo extends StatelessWidget {
+  const _GoogleLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    return ShaderMask(
+      shaderCallback: (bounds) => const SweepGradient(
+        colors: [
+          Color(0xFF4285F4),
+          Color(0xFF34A853),
+          Color(0xFFFBBC05),
+          Color(0xFFEA4335),
+          Color(0xFF4285F4),
+        ],
+      ).createShader(bounds),
+      child: const Text(
+        'G',
+        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white),
+      ),
     );
   }
 }

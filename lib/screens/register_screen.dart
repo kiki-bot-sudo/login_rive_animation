@@ -42,10 +42,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   String? _validateUsername(String? value) {
     final v = value?.trim() ?? '';
-    if (v.isEmpty) return 'Elige un nombre de usuario';
-    if (v.length < 3 || v.length > 50) return 'Entre 3 y 50 caracteres';
+    if (v.isEmpty) return 'Choose a username';
+    if (v.length < 3 || v.length > 50) return 'Between 3 and 50 characters';
     if (!RegExp(r'^[A-Za-z0-9_.]+$').hasMatch(v)) {
-      return 'Solo letras, números, punto y guion bajo';
+      return 'Only letters, numbers, dots and underscores';
     }
     return null;
   }
@@ -53,7 +53,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _validateEmail(String? value) {
     final v = value?.trim() ?? '';
     if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v)) {
-      return 'Email no válido';
+      return 'Invalid email';
     }
     return null;
   }
@@ -61,19 +61,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   // Las reglas de complejidad van aquí (registro), no en el login.
   String? _validatePassword(String? value) {
     final v = value ?? '';
-    if (v.length < 8) return 'Mínimo 8 caracteres';
+    if (v.length < 8) return 'At least 8 characters';
     if (!RegExp(r'[a-z]').hasMatch(v) || !RegExp(r'[A-Z]').hasMatch(v)) {
-      return 'Usa mayúsculas y minúsculas';
+      return 'Use upper and lower case letters';
     }
-    if (!RegExp(r'\d').hasMatch(v)) return 'Incluye al menos un número';
+    if (!RegExp(r'\d').hasMatch(v)) return 'Include at least one number';
     if (!RegExp(r'[^A-Za-z0-9]').hasMatch(v)) {
-      return 'Incluye al menos un símbolo';
+      return 'Include at least one symbol';
     }
     return null;
   }
 
   String? _validateConfirm(String? value) =>
-      value == _passCtrl.text ? null : 'Las contraseñas no coinciden';
+      value == _passCtrl.text ? null : 'Passwords do not match';
 
   // ------------------------------------------------------------ Registro
 
@@ -124,34 +124,34 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } on FirebaseAuthException catch (error) {
       _fail(switch (error.code) {
         'email-already-in-use' =>
-          'Ya existe una cuenta con este correo. Inicia sesión.',
-        'invalid-email' => 'El correo no es válido',
-        'weak-password' => 'La contraseña es demasiado débil',
-        'network-request-failed' => 'Sin conexión. Revisa tu internet',
+          'An account with this email already exists. Please sign in.',
+        'invalid-email' => 'The email is not valid',
+        'weak-password' => 'The password is too weak',
+        'network-request-failed' => 'No connection. Check your internet',
         'operation-not-allowed' =>
-          'El registro con correo no está habilitado en Firebase',
-        _ => 'No se pudo crear la cuenta. Inténtalo de nuevo',
+          'Email sign-up is not enabled in Firebase',
+        _ => 'Could not create the account. Please try again',
       });
     } on ApiException catch (error) {
       await _rollbackFirebase(firebaseUser);
       _fail(switch (error.statusCode) {
-        409 => 'Ese nombre de usuario ya está ocupado. Elige otro.',
-        400 => error.message, // p. ej. formato de username inválido
-        _ => 'No se pudo crear la cuenta. Inténtalo de nuevo',
+        409 => 'That username is already taken. Choose another one.',
+        400 => friendlyError(error), // p. ej. formato de username inválido
+        _ => 'Could not create the account. Please try again',
       });
     } on ClientException {
       await _rollbackFirebase(firebaseUser);
       _fail(
-        'No se pudo conectar con el servidor de fotos (${api.baseUrl}). '
-        '¿Está corriendo el backend?',
+        'Could not reach the photo server (${api.baseUrl}). '
+        'Is the backend running?',
       );
     } on TimeoutException {
       await _rollbackFirebase(firebaseUser);
-      _fail('El servidor de fotos tardó demasiado en responder');
+      _fail('The photo server took too long to respond');
     } catch (error) {
       await _rollbackFirebase(firebaseUser);
-      debugPrint('Error inesperado al registrarse: $error');
-      _fail('Ocurrió un error inesperado');
+      debugPrint('Unexpected sign-up error: $error');
+      _fail('An unexpected error occurred');
     }
   }
 
@@ -162,7 +162,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     try {
       await credential?.user?.delete();
     } catch (error) {
-      debugPrint('No se pudo deshacer la cuenta de Firebase: $error');
+      debugPrint('Could not undo the Firebase account: $error');
     }
     await FirebaseAuth.instance.signOut();
   }
@@ -188,7 +188,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Crear cuenta')),
+      appBar: AppBar(title: const Text('Create account')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
@@ -203,7 +203,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     textInputAction: TextInputAction.next,
                     textCapitalization: TextCapitalization.words,
                     autofillHints: const [AutofillHints.name],
-                    decoration: _decoration('Nombre (opcional)', Icons.badge),
+                    decoration: _decoration('Name (optional)', Icons.badge),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -212,7 +212,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     autocorrect: false,
                     autofillHints: const [AutofillHints.newUsername],
                     validator: _validateUsername,
-                    decoration: _decoration('Usuario', Icons.alternate_email),
+                    decoration: _decoration('User', Icons.alternate_email),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -232,10 +232,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     autofillHints: const [AutofillHints.newPassword],
                     validator: _validatePassword,
                     decoration: _decoration(
-                      'Contraseña',
+                      'Password',
                       Icons.lock,
                       suffix: IconButton(
-                        tooltip: _isObscure ? 'Mostrar' : 'Ocultar',
+                        tooltip: _isObscure ? 'Show' : 'Hide',
                         icon: Icon(
                           _isObscure ? Icons.visibility : Icons.visibility_off,
                         ),
@@ -247,7 +247,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const Padding(
                     padding: EdgeInsets.only(left: 12, top: 4),
                     child: Text(
-                      'Mínimo 8 caracteres, con mayúscula, minúscula, número y símbolo',
+                      'At least 8 characters, with upper and lower case letters, a number and a symbol',
                       style: TextStyle(fontSize: 12),
                     ),
                   ),
@@ -259,7 +259,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     validator: _validateConfirm,
                     onFieldSubmitted: (_) => _onRegister(),
                     decoration: _decoration(
-                      'Confirmar contraseña',
+                      'Confirm password',
                       Icons.lock_outline,
                     ),
                   ),
@@ -287,12 +287,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             height: 24,
                             child: CircularProgressIndicator(strokeWidth: 2.5),
                           )
-                        : const Text('Crear cuenta'),
+                        : const Text('Create account'),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
                     onPressed: _isLoading ? null : () => Navigator.pop(context),
-                    child: const Text('Ya tengo cuenta, iniciar sesión'),
+                    child: const Text('I already have an account, sign in'),
                   ),
                 ],
               ),

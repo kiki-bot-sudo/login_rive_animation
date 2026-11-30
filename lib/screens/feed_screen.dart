@@ -94,7 +94,7 @@ class _FeedScreenState extends State<FeedScreen> {
       await _reload();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('¡Foto publicada!')),
+          const SnackBar(content: Text('Photo posted!')),
         );
       }
     }
@@ -125,10 +125,10 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Catálogo de fotos'),
+        title: const Text('Photo catalog'),
         actions: [
           IconButton(
-            tooltip: 'Configuración',
+            tooltip: 'Settings',
             icon: const Icon(Icons.settings_outlined),
             onPressed: _openSettings,
           ),
@@ -137,7 +137,7 @@ class _FeedScreenState extends State<FeedScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _categories.isEmpty ? null : _create,
         icon: const Icon(Icons.add_a_photo),
-        label: const Text('Publicar'),
+        label: const Text('Post'),
       ),
       body: FutureBuilder<List<Photo>>(
         future: _photos,
@@ -150,7 +150,7 @@ class _FeedScreenState extends State<FeedScreen> {
             if (error is ApiException && error.statusCode == 401) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Tu sesión expiró. Inicia sesión de nuevo.')),
+                  const SnackBar(content: Text('Your session expired. Please sign in again.')),
                 );
                 _logout();
               });
@@ -172,8 +172,8 @@ class _FeedScreenState extends State<FeedScreen> {
                     hasScrollBody: false,
                     child: _EmptyView(
                       message: all.isEmpty
-                          ? 'Todavía no hay fotos.\n¡Publica la primera!'
-                          : 'No hay fotos que coincidan con tu búsqueda.',
+                          ? 'No photos yet.\nPost the first one!'
+                          : 'No photos match your search.',
                     ),
                   )
                 else
@@ -212,7 +212,9 @@ class _FeedScreenState extends State<FeedScreen> {
     Widget chip(String? category) => Padding(
           padding: const EdgeInsets.only(right: 8),
           child: ChoiceChip(
-            label: Text('${category ?? 'Todas'} (${countFor(category)})'),
+            label: Text(
+              '${category == null ? 'All' : categoryLabel(category)} (${countFor(category)})',
+            ),
             selected: _selectedCategory == category,
             onSelected: (_) => setState(() => _selectedCategory = category),
           ),
@@ -225,13 +227,13 @@ class _FeedScreenState extends State<FeedScreen> {
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
           child: SearchBar(
             controller: _searchCtrl,
-            hintText: 'Buscar por nombre, descripción o usuario',
+            hintText: 'Search by title, description or username',
             leading: const Icon(Icons.search),
             elevation: const WidgetStatePropertyAll(0),
             trailing: [
               if (_query.isNotEmpty)
                 IconButton(
-                  tooltip: 'Limpiar',
+                  tooltip: 'Clear',
                   icon: const Icon(Icons.close),
                   onPressed: () {
                     _searchCtrl.clear();
@@ -361,7 +363,7 @@ class _PhotoTileState extends State<_PhotoTile> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '@${photo.author?.username ?? 'usuario'}',
+                    '@${photo.author?.username ?? 'user'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall,
@@ -378,7 +380,7 @@ class _PhotoTileState extends State<_PhotoTile> {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              photo.category!,
+                              categoryLabel(photo.category!),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -432,15 +434,15 @@ class _ErrorView extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              offline ? 'Servidor no disponible' : 'No se pudieron cargar las fotos',
+              offline ? 'Server unavailable' : 'Could not load the photos',
               style: theme.textTheme.titleLarge,
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
               offline
-                  ? 'No pudimos conectar con el servidor. Revisa que esté encendido '
-                      'y tu conexión, y vuelve a intentarlo.'
+                  ? 'We could not reach the server. Make sure it is running '
+                      'and check your connection, then try again.'
                   : friendlyError(error),
               textAlign: TextAlign.center,
             ),
@@ -448,7 +450,7 @@ class _ErrorView extends StatelessWidget {
             FilledButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
-              label: const Text('Reintentar'),
+              label: const Text('Retry'),
             ),
           ],
         ),

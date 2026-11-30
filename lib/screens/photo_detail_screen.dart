@@ -132,7 +132,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cambios guardados')),
+        const SnackBar(content: Text('Changes saved')),
       );
     }
   }
@@ -142,21 +142,21 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         icon: const Icon(Icons.delete_outline),
-        title: const Text('¿Eliminar esta foto?'),
+        title: const Text('Delete this photo?'),
         content: const Text(
-          'También se borrarán sus likes y comentarios. Esta acción no se puede deshacer.',
+          'Its likes and comments will also be deleted. This cannot be undone.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
+            child: const Text('Cancel'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(dialogContext).colorScheme.error,
             ),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Eliminar'),
+            child: const Text('Delete'),
           ),
         ],
       ),
@@ -166,7 +166,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
       await _api.deletePhoto(_photo.id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Foto eliminada')),
+        const SnackBar(content: Text('Photo deleted')),
       );
       Navigator.pop(context, true);
     } catch (error) {
@@ -192,12 +192,12 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
           actions: [
             if (_mine) ...[
               IconButton(
-                tooltip: 'Editar',
+                tooltip: 'Edit',
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: _edit,
               ),
               IconButton(
-                tooltip: 'Eliminar',
+                tooltip: 'Delete',
                 icon: const Icon(Icons.delete_outline),
                 onPressed: _delete,
               ),
@@ -246,7 +246,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(author?.displayName ?? 'Usuario',
+                              Text(author?.displayName ?? 'User',
                                   style: theme.textTheme.titleSmall),
                               if (author != null)
                                 Text('@${author.username}',
@@ -257,7 +257,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                         if (_photo.category != null)
                           Chip(
                             avatar: const Icon(Icons.sell_outlined, size: 16),
-                            label: Text(_photo.category!),
+                            label: Text(categoryLabel(_photo.category!)),
                             visualDensity: VisualDensity.compact,
                           ),
                       ],
@@ -268,14 +268,14 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     child: Row(
                       children: [
                         IconButton(
-                          tooltip: likes?.likedByMe == true ? 'Quitar like' : 'Me gusta',
+                          tooltip: likes?.likedByMe == true ? 'Unlike' : 'Like',
                           onPressed: likes == null ? null : _toggleLike,
                           icon: Icon(
                             likes?.likedByMe == true ? Icons.favorite : Icons.favorite_border,
                             color: likes?.likedByMe == true ? Colors.red : null,
                           ),
                         ),
-                        Text(likes == null ? '…' : '${likes.count} me gusta'),
+                        Text(likes == null ? '…' : '${likes.count} likes'),
                         const Spacer(),
                         const Icon(Icons.chat_bubble_outline, size: 18),
                         const SizedBox(width: 4),
@@ -299,7 +299,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                   const Divider(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                    child: Text('Comentarios', style: theme.textTheme.titleMedium),
+                    child: Text('Comments', style: theme.textTheme.titleMedium),
                   ),
                   if (comments == null)
                     const Padding(
@@ -309,13 +309,13 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                   else if (comments.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(24),
-                      child: Center(child: Text('Sé el primero en comentar.')),
+                      child: Center(child: Text('Be the first to comment.')),
                     )
                   else
                     for (final comment in comments)
                       ListTile(
                         leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                        title: Text(comment.author?.displayName ?? 'Usuario'),
+                        title: Text(comment.author?.displayName ?? 'User'),
                         subtitle: Text(comment.content),
                       ),
                   const SizedBox(height: 16),
@@ -335,7 +335,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                         textCapitalization: TextCapitalization.sentences,
                         onSubmitted: (_) => _sendComment(),
                         decoration: const InputDecoration(
-                          hintText: 'Escribe un comentario…',
+                          hintText: 'Write a comment…',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
@@ -343,7 +343,7 @@ class _PhotoDetailScreenState extends State<PhotoDetailScreen> {
                     ),
                     const SizedBox(width: 8),
                     IconButton.filled(
-                      tooltip: 'Enviar',
+                      tooltip: 'Send',
                       onPressed: _sending ? null : _sendComment,
                       icon: const Icon(Icons.send),
                     ),

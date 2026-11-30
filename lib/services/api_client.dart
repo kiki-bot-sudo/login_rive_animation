@@ -8,22 +8,70 @@ import 'package:http/http.dart' as http;
 /// detalles técnicos (excepciones, trazas, etc.).
 String friendlyError(Object error) {
   if (error is ApiException) {
+    final translated = _translateBackendMessage(error.message);
     return switch (error.statusCode) {
-      401 => 'Tu sesión expiró. Inicia sesión de nuevo.',
-      403 => 'No tienes permiso para hacer esto.',
-      404 => 'Ya no existe. Desliza hacia abajo para actualizar.',
-      409 || 400 => error.message,
-      _ => 'El servidor tuvo un problema. Inténtalo de nuevo.',
+      401 => 'Your session expired. Please sign in again.',
+      403 => translated ?? 'You do not have permission to do this.',
+      404 => 'It no longer exists. Pull down to refresh.',
+      413 => 'The image is larger than 10 MB.',
+      400 => translated ?? 'Some of the data is not valid. Please check it and try again.',
+      409 => translated ?? 'This conflicts with existing data.',
+      _ => 'The server had a problem. Please try again.',
     };
   }
   if (error is TimeoutException) {
-    return 'El servidor tardó demasiado en responder. Inténtalo de nuevo.';
+    return 'The server took too long to respond. Please try again.';
   }
   if (error is http.ClientException) {
-    return 'No se pudo conectar con el servidor. Revisa tu conexión.';
+    return 'Could not reach the server. Check your connection.';
   }
-  return 'Ocurrió un error. Inténtalo de nuevo.';
+  return 'Something went wrong. Please try again.';
 }
+
+/// El backend responde en español; la app se muestra en inglés. Traduce los
+/// mensajes conocidos del backend (o devuelve null si no lo reconoce).
+String? _translateBackendMessage(String message) {
+  final m = message.toLowerCase();
+  const translations = <String, String>{
+    'categoría': 'Choose a valid category.',
+    'título no puede estar vacío': 'The title cannot be empty.',
+    'solo se permiten imágenes': 'Only JPG, PNG, WEBP or GIF images are allowed.',
+    'imagen está vacía': 'The image is empty.',
+    'url de imagen': 'The photo needs an image.',
+    'pesa más de 10 mb': 'The image is larger than 10 MB.',
+    'falta la imagen': 'The image is missing or the upload was incomplete.',
+    'ya dio like': 'You already liked this photo.',
+    'username ya está registrado': 'That username is already taken.',
+    'email ya está registrado': 'That email is already registered.',
+    'username debe tener': 'The username must have 3 to 50 letters, numbers, dots or underscores.',
+    'username no puede estar vacío': 'The username cannot be empty.',
+    'comentario no puede estar vacío': 'The comment cannot be empty.',
+    'solo el dueño puede editar': 'Only the owner can edit this photo.',
+    'solo el dueño puede borrar': 'Only the owner can delete this photo.',
+    'tus propios likes': 'You can only remove your own likes.',
+    'tu propia cuenta': 'You can only delete your own account.',
+    'correo o contraseña incorrectos': 'Incorrect email or password.',
+    'supabase': 'The image could not be saved. Please try again.',
+  };
+  for (final entry in translations.entries) {
+    if (m.contains(entry.key)) return entry.value;
+  }
+  return null;
+}
+
+/// Nombre en inglés de cada categoría. En la base de datos se guardan en
+/// español (Paisaje, Retrato…); aquí solo se traducen para mostrarlas.
+String categoryLabel(String category) => const {
+      'Paisaje': 'Landscape',
+      'Retrato': 'Portrait',
+      'Urbano': 'Urban',
+      'Naturaleza': 'Nature',
+      'Animales': 'Animals',
+      'Arquitectura': 'Architecture',
+      'Comida': 'Food',
+      'Atardecer': 'Sunset',
+    }[category] ??
+    category;
 
 /// Error devuelto por el backend socialnetwork, con el mensaje que envía
 /// `GlobalExceptionHandler` en el campo "message".
@@ -171,7 +219,7 @@ class ApiClient {
     if (response.statusCode == 401) logout();
     final message = body is Map && body['message'] != null
         ? body['message'].toString()
-        : 'El servidor respondió con HTTP ${response.statusCode}';
+        : 'The server responded with HTTP ${response.statusCode}';
     throw ApiException(response.statusCode, message);
   }
 
@@ -272,7 +320,7 @@ class ApiClient {
     required String category,
     String? description,
     Uint8List? bytes,
-    String filename = 'foto.jpg',
+    String filename = 'photo.jpg',
   }) async {
     final request = http.MultipartRequest('PUT', _uri('/api/photographs/$id'))
       ..headers.addAll({if (_token != null) 'Authorization': 'Bearer $_token'})

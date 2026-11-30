@@ -17,8 +17,8 @@ class SettingsScreen extends StatelessWidget {
   static String _formatDate(DateTime? date) {
     if (date == null) return '—';
     const months = [
-      'ene', 'feb', 'mar', 'abr', 'may', 'jun',
-      'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
     final local = date.toLocal();
     return '${local.day} ${months[local.month - 1]} ${local.year}';
@@ -27,7 +27,7 @@ class SettingsScreen extends StatelessWidget {
   static String _providerName(User user) {
     final ids = user.providerData.map((p) => p.providerId).toSet();
     if (ids.contains('google.com')) return 'Google';
-    if (ids.contains('password')) return 'Correo y contraseña';
+    if (ids.contains('password')) return 'Email and password';
     return ids.isEmpty ? '—' : ids.join(', ');
   }
 
@@ -35,15 +35,15 @@ class SettingsScreen extends StatelessWidget {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('¿Cerrar sesión?'),
+        title: const Text('Sign out?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
+            child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Cerrar sesión'),
+            child: const Text('Sign out'),
           ),
         ],
       ),
@@ -73,18 +73,18 @@ class SettingsScreen extends StatelessWidget {
 
     if (user == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Configuración')),
-        body: const Center(child: Text('No hay una sesión activa.')),
+        appBar: AppBar(title: const Text('Settings')),
+        body: const Center(child: Text('There is no active session.')),
       );
     }
 
     final name = (user.displayName?.isNotEmpty ?? false)
         ? user.displayName!
-        : (user.email ?? 'Usuario').split('@').first;
+        : (user.email ?? 'User').split('@').first;
     final initial = name.characters.first.toUpperCase();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Configuración')),
+      appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -105,7 +105,7 @@ class SettingsScreen extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Text(
-                    'GAFETE DE PERFIL',
+                    'PROFILE BADGE',
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: scheme.onPrimary,
                       letterSpacing: 2,
@@ -140,7 +140,7 @@ class SettingsScreen extends StatelessWidget {
                         Chip(
                           avatar: const Icon(Icons.photo_library_outlined, size: 18),
                           label: Text(
-                            '$photoCount ${photoCount == 1 ? 'foto publicada' : 'fotos publicadas'}',
+                            '$photoCount ${photoCount == 1 ? 'photo posted' : 'photos posted'}',
                           ),
                         ),
                       ],
@@ -153,17 +153,17 @@ class SettingsScreen extends StatelessWidget {
                       ),
                       _BadgeRow(
                         icon: Icons.event_outlined,
-                        label: 'Miembro desde',
+                        label: 'Member since',
                         value: _formatDate(user.metadata.creationTime),
                       ),
                       _BadgeRow(
                         icon: Icons.login,
-                        label: 'Último acceso',
+                        label: 'Last sign-in',
                         value: _formatDate(user.metadata.lastSignInTime),
                       ),
                       _BadgeRow(
                         icon: Icons.verified_user_outlined,
-                        label: 'Proveedor',
+                        label: 'Provider',
                         value: _providerName(user),
                       ),
                     ],
@@ -175,7 +175,7 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 24),
 
           // ------------------------------------------------ Preferencias
-          Text('Cuenta', style: theme.textTheme.titleSmall),
+          Text('Account', style: theme.textTheme.titleSmall),
           const SizedBox(height: 8),
           Card(
             elevation: 0,
@@ -184,13 +184,13 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 ListTile(
                   leading: const Icon(Icons.dns_outlined),
-                  title: const Text('Servidor'),
+                  title: const Text('Server'),
                   subtitle: Text(ApiClient.instance.baseUrl),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: Icon(Icons.logout, color: scheme.error),
-                  title: Text('Cerrar sesión', style: TextStyle(color: scheme.error)),
+                  title: Text('Sign out', style: TextStyle(color: scheme.error)),
                   onTap: () => _logout(context),
                 ),
               ],
@@ -239,12 +239,12 @@ class _BadgeRow extends StatelessWidget {
           if (copyable)
             IconButton(
               visualDensity: VisualDensity.compact,
-              tooltip: 'Copiar',
+              tooltip: 'Copy',
               icon: const Icon(Icons.copy, size: 18),
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: value));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('$label copiado')),
+                  SnackBar(content: Text('$label copied')),
                 );
               },
             ),

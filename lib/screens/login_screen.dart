@@ -94,11 +94,11 @@ class _LoginScreenState extends State<LoginScreen> {
     final pass = passCtrl.text;
 
     // Recalcular errores
-    final emailTypedError = isValidEmail(email) ? null : 'Email no válido';
+    final emailTypedError = isValidEmail(email) ? null : 'Invalid email';
 
     final passwordTypedError = isValidPassword(pass)
         ? null
-        : 'Ingresa tu contraseña';
+        : 'Enter your password';
 
     // 4.5 Actualizar la interfaz
     setState(() {
@@ -164,32 +164,32 @@ class _LoginScreenState extends State<LoginScreen> {
         'invalid-email' ||
         'user-disabled' => _genericLoginError,
         'too-many-requests' =>
-          'Demasiados intentos. Espera unos minutos e inténtalo de nuevo',
+          'Too many attempts. Wait a few minutes and try again',
         'network-request-failed' =>
-          'Sin conexión. Revisa tu internet e inténtalo de nuevo',
-        _ => 'No se pudo iniciar sesión. Inténtalo de nuevo',
+          'No connection. Check your internet and try again',
+        _ => 'Could not sign in. Please try again',
       });
     } on ApiException catch (error) {
       _failLogin(
         error.statusCode == 401
             ? _genericLoginError
-            : 'No se pudo iniciar sesión. Inténtalo de nuevo',
+            : 'Could not sign in. Please try again',
       );
     } on ClientException {
       _failLogin(_serverUnavailableError);
     } on TimeoutException {
       _failLogin(_serverUnavailableError);
     } catch (error) {
-      debugPrint('Error inesperado al iniciar sesión: $error');
-      _failLogin('No se pudo iniciar sesión. Inténtalo de nuevo');
+      debugPrint('Unexpected sign-in error: $error');
+      _failLogin('Could not sign in. Please try again');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  static const _genericLoginError = 'Correo o contraseña incorrectos';
+  static const _genericLoginError = 'Incorrect email or password';
   static const _serverUnavailableError =
-      'No se pudo conectar con el servidor. Inténtalo más tarde';
+      'Could not reach the server. Please try again later';
 
   static bool _googleInitialized = false;
 
@@ -226,7 +226,7 @@ class _LoginScreenState extends State<LoginScreen> {
         }
         final account = await google.authenticate();
         final idToken = account.authentication.idToken;
-        if (idToken == null) throw StateError('Google no devolvió un idToken');
+        if (idToken == null) throw StateError('Google did not return an idToken');
         credential = await FirebaseAuth.instance.signInWithCredential(
           GoogleAuthProvider.credential(idToken: idToken),
         );
@@ -256,13 +256,22 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute<void>(builder: (_) => const FeedScreen()),
       );
     } on GoogleSignInException catch (error) {
-      if (error.code == GoogleSignInExceptionCode.canceled) {
+      debugPrint('Google Sign-In: ${error.code} | ${error.description} | ${error.details}');
+      final description = (error.description ?? '').toLowerCase();
+      // En Android, una configuración incorrecta (SHA-1 o ID de cliente) también
+      // llega como "canceled", con un detalle como "[16] Account reauth failed"
+      // o "[10] Developer console is not set up correctly".
+      final realCancel = error.code == GoogleSignInExceptionCode.canceled &&
+          !description.contains('reauth') &&
+          !description.contains('developer') &&
+          !description.contains('[10]') &&
+          !description.contains('[16]');
+      if (realCancel) {
         // El usuario cerró la ventana de Google: no es un error.
         if (mounted) setState(() => _isLoading = false);
         return;
       }
-      debugPrint('Google Sign-In: ${error.code} ${error.description}');
-      _failLogin('No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+      _failLogin('Could not sign in with Google. Please try again');
     } on FirebaseAuthException catch (error) {
       if (error.code == 'popup-closed-by-user' || error.code == 'cancelled-popup-request') {
         if (mounted) setState(() => _isLoading = false);
@@ -270,17 +279,17 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       debugPrint('Firebase (Google): ${error.code}');
       _failLogin(error.code == 'network-request-failed'
-          ? 'Sin conexión. Revisa tu internet e inténtalo de nuevo'
-          : 'No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+          ? 'No connection. Check your internet and try again'
+          : 'Could not sign in with Google. Please try again');
     } on ApiException catch (_) {
-      _failLogin('No se pudo iniciar sesión. Inténtalo de nuevo');
+      _failLogin('Could not sign in. Please try again');
     } on ClientException {
       _failLogin(_serverUnavailableError);
     } on TimeoutException {
       _failLogin(_serverUnavailableError);
     } catch (error) {
-      debugPrint('Error inesperado con Google: $error');
-      _failLogin('No se pudo iniciar sesión con Google. Inténtalo de nuevo');
+      debugPrint('Unexpected Google error: $error');
+      _failLogin('Could not sign in with Google. Please try again');
     } finally {
       if (mounted && _isLoading) setState(() => _isLoading = false);
     }
@@ -311,8 +320,8 @@ class _LoginScreenState extends State<LoginScreen> {
         const SnackBar(
           duration: Duration(seconds: 6),
           content: Text(
-            'Si existe una cuenta con ese correo, te enviamos un enlace para '
-            'restablecer tu contraseña. Revisa también la carpeta de spam.',
+            'If an account exists for that email, we sent you a link to '
+            'reset your password. Check your spam folder too.',
           ),
         ),
       );
@@ -327,7 +336,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     if (_controller == null) {
-      debugPrint('No se encontró Login Machine');
+      debugPrint('Login Machine was not found');
       return;
     }
 
@@ -597,7 +606,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       _GoogleLogo(),
                       SizedBox(width: 12),
                       Text(
-                        'Continuar con Google',
+                        'Continue with Google',
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -689,7 +698,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   Future<void> _send() async {
     final email = _controller.text.trim();
     if (!widget.isValidEmail(email)) {
-      setState(() => _fieldError = 'Email no válido');
+      setState(() => _fieldError = 'Invalid email');
       return;
     }
     setState(() {
@@ -705,20 +714,20 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
         setState(() {
           _sending = false;
           _fieldError = error.code == 'too-many-requests'
-              ? 'Demasiados intentos. Espera unos minutos'
-              : 'Sin conexión. Revisa tu internet';
+              ? 'Too many attempts. Wait a few minutes'
+              : 'No connection. Check your internet';
         });
         return;
       }
       // OWASP: user-not-found, invalid-email, etc. se responden igual que si
       // la cuenta existiera, para no revelar qué correos están registrados.
-      debugPrint('Recuperación de contraseña: ${error.code}');
+      debugPrint('Password reset: ${error.code}');
     } catch (error) {
-      debugPrint('Error inesperado en recuperación de contraseña: $error');
+      debugPrint('Unexpected password reset error: $error');
       if (!mounted) return;
       setState(() {
         _sending = false;
-        _fieldError = 'No se pudo enviar. Inténtalo de nuevo';
+        _fieldError = 'Could not send it. Please try again';
       });
       return;
     }
@@ -729,13 +738,13 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Recuperar contraseña'),
+      title: const Text('Reset password'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Escribe tu correo y te enviaremos un enlace para crear una '
-            'contraseña nueva.',
+            'Enter your email and we will send you a link to create a '
+            'new password.',
           ),
           const SizedBox(height: 16),
           TextField(
@@ -757,7 +766,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       actions: [
         TextButton(
           onPressed: _sending ? null : () => Navigator.pop(context, false),
-          child: const Text('Cancelar'),
+          child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: _sending ? null : _send,
@@ -767,7 +776,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Enviar enlace'),
+              : const Text('Send link'),
         ),
       ],
     );

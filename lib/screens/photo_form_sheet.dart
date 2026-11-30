@@ -54,7 +54,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
       : null;
 
   Uint8List? _imageBytes;
-  String _imageName = 'foto.jpg';
+  String _imageName = 'photo.jpg';
   bool _saving = false;
   String? _error;
 
@@ -79,19 +79,19 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
       if (file == null) return; // el usuario canceló
       final bytes = await file.readAsBytes();
       if (bytes.length > _maxBytes) {
-        setState(() => _error = 'La imagen pesa más de 10 MB. Elige otra.');
+        setState(() => _error = 'The image is larger than 10 MB. Choose another one.');
         return;
       }
       setState(() {
         _imageBytes = bytes;
-        _imageName = file.name.isEmpty ? 'foto.jpg' : file.name;
+        _imageName = file.name.isEmpty ? 'photo.jpg' : file.name;
         _error = null;
       });
     } catch (error) {
-      debugPrint('No se pudo abrir la imagen: $error');
+      debugPrint('Could not open the image: $error');
       setState(() => _error = source == ImageSource.camera
-          ? 'No se pudo abrir la cámara. Revisa los permisos de la app.'
-          : 'No se pudo abrir la galería. Revisa los permisos de la app.');
+          ? 'Could not open the camera. Check the app permissions.'
+          : 'Could not open the gallery. Check the app permissions.');
     }
   }
 
@@ -101,8 +101,8 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
     final bytes = _imageBytes;
     if (title.isEmpty || category == null || (!_isEditing && bytes == null)) {
       setState(() => _error = _isEditing
-          ? 'Escribe el título y elige la categoría'
-          : 'Elige una imagen y escribe el título y la categoría');
+          ? 'Enter a title and choose a category'
+          : 'Choose an image and enter a title and category');
       return;
     }
     setState(() {
@@ -167,7 +167,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
             children: [
               Icon(Icons.add_photo_alternate_outlined, size: 48),
               SizedBox(height: 8),
-              Text('Toca para elegir una imagen'),
+              Text('Tap to choose an image'),
             ],
           ),
         ),
@@ -187,7 +187,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              _isEditing ? 'Editar foto' : 'Publicar foto',
+              _isEditing ? 'Edit photo' : 'Post photo',
               style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
@@ -202,7 +202,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
                   child: OutlinedButton.icon(
                     onPressed: _saving ? null : () => _pickImage(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: Text(bytes == null && existingUrl == null ? 'Galería' : 'Cambiar'),
+                    label: Text(bytes == null && existingUrl == null ? 'Gallery' : 'Change'),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -210,7 +210,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
                   child: OutlinedButton.icon(
                     onPressed: _saving ? null : () => _pickImage(ImageSource.camera),
                     icon: const Icon(Icons.photo_camera_outlined),
-                    label: const Text('Cámara'),
+                    label: const Text('Camera'),
                   ),
                 ),
               ],
@@ -221,7 +221,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
               textInputAction: TextInputAction.next,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
-                labelText: 'Título',
+                labelText: 'Title',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -229,12 +229,12 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
             DropdownButtonFormField<String>(
               initialValue: _category,
               decoration: const InputDecoration(
-                labelText: 'Categoría',
+                labelText: 'Category',
                 border: OutlineInputBorder(),
               ),
               items: [
                 for (final c in widget.categories)
-                  DropdownMenuItem(value: c, child: Text(c)),
+                  DropdownMenuItem(value: c, child: Text(categoryLabel(c))),
               ],
               onChanged: _saving ? null : (value) => setState(() => _category = value),
             ),
@@ -244,7 +244,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
               maxLines: 2,
               textCapitalization: TextCapitalization.sentences,
               decoration: const InputDecoration(
-                labelText: 'Descripción (opcional)',
+                labelText: 'Description (optional)',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -262,7 +262,7 @@ class _PhotoFormSheetState extends State<_PhotoFormSheet> {
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text(_isEditing ? 'Guardar cambios' : 'Publicar'),
+                  : Text(_isEditing ? 'Save changes' : 'Post'),
             ),
           ],
         ),

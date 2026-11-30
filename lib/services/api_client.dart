@@ -38,18 +38,26 @@ class ApiException implements Exception {
 }
 
 class Author {
-  Author({required this.id, required this.username, this.name, this.profilePicture});
+  Author({
+    required this.id,
+    required this.username,
+    this.name,
+    this.email,
+    this.profilePicture,
+  });
 
   factory Author.fromJson(Map<String, dynamic> json) => Author(
         id: (json['id'] as num).toInt(),
         username: json['username']?.toString() ?? '',
         name: json['name']?.toString(),
+        email: json['email']?.toString(),
         profilePicture: json['profilePicture']?.toString(),
       );
 
   final int id;
   final String username;
   final String? name;
+  final String? email;
   final String? profilePicture;
 
   String get displayName => (name == null || name!.isEmpty) ? username : name!;
@@ -250,6 +258,39 @@ class ApiClient {
   /// Las imágenes subidas se guardan como rutas del servidor (/uploads/…);
   /// aquí se convierten en direcciones completas. Las URLs externas no cambian.
   String resolveImageUrl(String url) => url.startsWith('/') ? '$baseUrl$url' : url;
+
+  /// true si la foto es del usuario que inició sesión (puede editarla o borrarla).
+  bool isMine(Photo photo) {
+    final email = photo.author?.email?.toLowerCase();
+    return email != null && email == _email;
+  }
+
+  /// Edita una foto propia (PUT). [bytes] es opcional: solo si se cambia la imagen.
+  Future<Photo> updatePhoto({
+    required int id,
+    required String title,
+    required String category,
+    String? description,
+    Uint8List? bytes,
+    String filename = 'foto.jpg',
+  }) async {
+    final request = http.MultipartRequest('PUT', _uri('/api/photographs/$id'))
+      ..headers.addAll({if (_token != null) 'Authorization': 'Bearer $_token'})
+      ..fields['title'] = title
+      ..fields['category'] = category
+      ..fields['description'] = description ?? '';
+    if (bytes != null) {
+      request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    }
+    final data = await _send(
+      request.send().then(http.Response.fromStream),
+      timeout: const Duration(seconds: 90),
+    );
+    return Photo.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Borra una foto propia (DELETE). El backend también borra su imagen.
+  Future<void> deletePhoto(int id) => _delete('/api/photographs/$id');
 
   // ---------------------------------------------------------------- Likes
 

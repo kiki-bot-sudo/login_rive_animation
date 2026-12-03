@@ -191,6 +191,90 @@ class _LoginScreenState extends State<LoginScreen> {
   static const _serverUnavailableError =
       'Could not reach the server. Please try again later';
 
+  /// Inicio de sesión con Apple, integrado al flujo del osito.
+  ///
+  /// Usa el proveedor de Apple de Firebase: en iOS es nativo y en Android/web
+  /// abre la página de Apple. Después, igual que con Google: el backend recibe
+  /// el ID token de Firebase, el oso celebra y la app navega al catálogo.
+  Future<void> _onAppleLogin() async {
+    if (_isLoading) return;
+    FocusScope.of(context).unfocus();
+    _typingDebounce?.cancel();
+    _isChecking?.change(false);
+    _setHandsUp(false);
+    setState(() {
+      _isLoading = true;
+      _globalError = null;
+      emailError = null;
+      passError = null;
+    });
+
+    try {
+      final provider = AppleAuthProvider()
+        ..addScope('email')
+        ..addScope('name');
+      final credential = kIsWeb
+          ? await FirebaseAuth.instance.signInWithPopup(provider)
+          : await FirebaseAuth.instance.signInWithProvider(provider);
+
+      final user = credential.user!;
+      try {
+        final firebaseToken = await user.getIdToken();
+        await ApiClient.instance.loginWithFirebase(
+          firebaseToken!,
+          email: user.email ?? '',
+          name: user.displayName,
+        );
+      } catch (_) {
+        await FirebaseAuth.instance.signOut();
+        rethrow;
+      }
+
+      if (!mounted) return;
+      await _celebrate();
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute<void>(builder: (_) => const FeedScreen()),
+      );
+    } on FirebaseAuthException catch (error) {
+      debugPrint('Firebase (Apple): ${error.code} ${error.message}');
+      const cancelled = {
+        'canceled',
+        'web-context-canceled',
+        'web-context-cancelled',
+        'popup-closed-by-user',
+        'cancelled-popup-request',
+      };
+      if (cancelled.contains(error.code)) {
+        // El usuario cerró la ventana de Apple: no es un error.
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+      _failLogin(switch (error.code) {
+        'operation-not-allowed' => 'Sign in with Apple is not enabled yet',
+        'network-request-failed' => 'No connection. Check your internet and try again',
+        'account-exists-with-different-credential' =>
+          'This email is already linked to another sign-in method',
+        _ => 'Could not sign in with Apple. Please try again',
+      });
+    } on ApiException catch (_) {
+      _failLogin('Could not sign in. Please try again');
+    } on ClientException {
+      _failLogin(_serverUnavailableError);
+    } on TimeoutException {
+      _failLogin(_serverUnavailableError);
+    } catch (error) {
+      debugPrint('Unexpected Apple error: $error');
+      _failLogin('Could not sign in with Apple. Please try again');
+    } finally {
+      if (mounted && _isLoading) setState(() => _isLoading = false);
+    }
+  }
+
   static bool _googleInitialized = false;
 
   /// Inicio de sesión con Google, integrado al flujo del osito: mismo indicador
@@ -607,6 +691,35 @@ class _LoginScreenState extends State<LoginScreen> {
                       SizedBox(width: 12),
                       Text(
                         'Continue with Google',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Botón Continuar con Apple (estilo negro de Apple)
+              SizedBox(
+                width: size.width,
+                height: 50,
+                child: FilledButton(
+                  onPressed: _isLoading ? null : _onAppleLogin,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.apple, size: 24),
+                      SizedBox(width: 10),
+                      Text(
+                        'Continue with Apple',
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ],

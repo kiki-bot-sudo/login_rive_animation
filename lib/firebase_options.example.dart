@@ -10,3 +10,12 @@ const FirebaseOptions firebaseOptions = FirebaseOptions(
   messagingSenderId: 'TU_SENDER_ID',
   projectId: 'TU_PROJECT_ID',
 );
+
+// App ANDROID registrada en Firebase (paquete + huella SHA-1).
+const FirebaseOptions androidFirebaseOptions = FirebaseOptions(
+  apiKey: 'TU_API_KEY',
+  appId: 'TU_ANDROID_APP_ID',
+  messagingSenderId: 'TU_SENDER_ID',
+  projectId: 'TU_PROJECT_ID',
+  authDomain: 'TU_PROJECT_ID.firebaseapp.com',
+);

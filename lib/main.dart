@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 
@@ -8,8 +9,13 @@ Future<void> main() async {
   // Encender el puente nativo antes de usar Firebase
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Inicializar Firebase usando las credenciales de firebase_options.dart
-  await Firebase.initializeApp(options: firebaseOptions);
+  // Inicializar Firebase usando las credenciales de firebase_options.dart.
+  // En Android se usa la app Android registrada en Firebase (paquete + SHA-1),
+  // necesaria para proveedores como Apple; en web, la app web.
+  final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  await Firebase.initializeApp(
+    options: isAndroid ? androidFirebaseOptions : firebaseOptions,
+  );
 
   runApp(const MyApp());
 }
